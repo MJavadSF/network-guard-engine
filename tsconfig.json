@@ -1,0 +1,50 @@
+{
+  "compilerOptions": {
+    // ── Language & Environment ────────────────────────────────────────────
+    // TS6 defaults: target=ES2025, module=esnext, moduleResolution=bundler
+    // We set them explicitly for clarity, but they match the new defaults.
+    "target": "ES2025",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2025", "DOM", "DOM.Iterable"],
+    "ignoreDeprecations": "6.0",
+
+    // ── Strict (default in TS6 — explicit for documentation) ─────────────
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noPropertyAccessFromIndexSignature": true,
+
+    // ── Emit ─────────────────────────────────────────────────────────────
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "outDir": "./dist",
+
+    // ── Interop ───────────────────────────────────────────────────────────
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "isolatedModules": true,
+
+    // ── JSX (React 19 — new JSX transform) ──────────────────────────────
+    "jsx": "react-jsx",
+
+    // ── Paths ─────────────────────────────────────────────────────────────
+    "rootDir": "./src",
+    "baseUrl": ".",
+
+    // ── Quality ───────────────────────────────────────────────────────────
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+
+    // NOTE: downlevelIteration is DEPRECATED in TS6 — removed entirely.
+    // NOTE: target: "es5" is DEPRECATED in TS6 — minimum target is ES2015.
+    // NOTE: strict is now true by default in TS6, set explicitly for docs.
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "dist", "**/*.test.ts", "**/*.test.tsx"]
+}

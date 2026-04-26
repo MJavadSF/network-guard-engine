@@ -1,6 +1,6 @@
 {
   "name": "network-guard-engine",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Zero-dependency network status monitor with pluggable handlers.",
   "author": {
     "name": "Mohammad Javad",
@@ -14,43 +14,48 @@
     ".": {
       "import": "./dist/index.js",
       "require": "./dist/index.cjs",
-      "types":   "./dist/index.d.ts"
+      "types": "./dist/index.d.ts"
     },
     "./react": {
       "import": "./dist/react.js",
       "require": "./dist/react.cjs",
-      "types":   "./dist/react.d.ts"
+      "types": "./dist/react.d.ts"
     },
     "./next": {
       "import": "./dist/next.js",
       "require": "./dist/next.cjs",
-      "types":   "./dist/next.d.ts"
+      "types": "./dist/next.d.ts"
     },
     "./handlers": {
       "import": "./dist/handlers.js",
       "require": "./dist/handlers.cjs",
-      "types":   "./dist/handlers.d.ts"
+      "types": "./dist/handlers.d.ts"
     }
   },
-  "main":   "./dist/index.cjs",
+  "main": "./dist/index.cjs",
   "module": "./dist/index.js",
-  "types":  "./dist/index.d.ts",
-  "files":  ["dist", "src"],
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src"
+  ],
   "scripts": {
-    "build":     "tsup",
-    "dev":       "tsup --watch",
+    "build": "tsup",
+    "dev": "tsup --watch",
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
     "react": ">=19.0.0"
   },
   "peerDependenciesMeta": {
-    "react": { "optional": true }
+    "react": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/react": "^19.0.0",
-    "react":        "^19.0.0",
-    "tsup":         "^8.0.0",
-    "typescript":   "^6.0.0"
+    "react": "^19.0.0",
+    "tsup": "^8.0.0",
+    "typescript": "^6.0.0"
   }
 }

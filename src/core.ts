@@ -9,32 +9,32 @@ import type {
 // ─── Internal Defaults ────────────────────────────────────────────────────────
 
 const DEFAULT_MESSAGES = {
-  online:        "Back online",
-  offline:       "You are offline. Please check your connection.",
-  offlineOnMount:"No internet connection. Please check your network.",
+  online:         "Back online",
+  offline:        "You are offline. Please check your connection.",
+  offlineOnMount: "No internet connection. Please check your network.",
 } as const satisfies Required<NetworkMessages>;
 
 // ─── Internal Helpers ─────────────────────────────────────────────────────────
 
 function resolveMessage(
-  status: NetworkStatus,
+  status:    NetworkStatus,
   isInitial: boolean,
-  messages: Required<NetworkMessages>,
+  messages:  Required<NetworkMessages>,
 ): string {
   if (status === "offline" && isInitial) return messages.offlineOnMount;
   return status === "online" ? messages.online : messages.offline;
 }
 
 function buildPayload(
-  status: NetworkStatus,
+  status:    NetworkStatus,
   isInitial: boolean,
-  messages: Required<NetworkMessages>,
+  messages:  Required<NetworkMessages>,
 ): NetworkEventPayload {
   return Object.freeze({
     status,
     isInitial,
-    timestamp:  new Date(),
-    message:    resolveMessage(status, isInitial, messages),
+    timestamp: new Date(),
+    message:   resolveMessage(status, isInitial, messages),
   });
 }
 
@@ -83,17 +83,19 @@ export class NetworkMonitor {
   readonly #checkOnMount: boolean;
   readonly #messages:     Required<NetworkMessages>;
 
-  #debounceTimer:  ReturnType<typeof setTimeout> | null = null;
-  #removeListeners: (() => void) | null                 = null;
-  #isRunning:      boolean                              = false;
+  #debounceTimer:   ReturnType<typeof setTimeout> | null = null;
+  #removeListeners: (() => void) | null                  = null;
+  #isRunning:       boolean                              = false;
+  // Tracks the last known status so callers can query it synchronously.
+  #currentStatus:   NetworkStatus | null                 = null;
 
   // ── Constructor ────────────────────────────────────────────────────────────
 
   constructor(options: NetworkMonitorOptions = {}) {
-    this.#debounceMs   = options.debounce      ?? 500;
+    this.#debounceMs   = options.debounce     ?? 500;
     this.#onOnline     = options.onOnline;
     this.#onOffline    = options.onOffline;
-    this.#checkOnMount = options.checkOnMount  ?? true;
+    this.#checkOnMount = options.checkOnMount ?? true;
     this.#messages     = { ...DEFAULT_MESSAGES, ...options.messages };
   }
 
@@ -111,7 +113,8 @@ export class NetworkMonitor {
   start(): this {
     if (typeof window === "undefined" || this.#isRunning) return this;
 
-    this.#isRunning = true;
+    this.#isRunning     = true;
+    this.#currentStatus = navigator.onLine ? "online" : "offline";
 
     if (this.#checkOnMount && !navigator.onLine) {
       this.#onOffline?.(buildPayload("offline", true, this.#messages));
@@ -120,6 +123,7 @@ export class NetworkMonitor {
     const handleOnline = (): void => {
       this.#clearDebounce();
       this.#debounceTimer = setTimeout(() => {
+        this.#currentStatus = "online";
         this.#onOnline?.(buildPayload("online", false, this.#messages));
       }, this.#debounceMs);
     };
@@ -127,6 +131,7 @@ export class NetworkMonitor {
     const handleOffline = (): void => {
       this.#clearDebounce();
       this.#debounceTimer = setTimeout(() => {
+        this.#currentStatus = "offline";
         this.#onOffline?.(buildPayload("offline", false, this.#messages));
       }, this.#debounceMs);
     };
@@ -159,6 +164,15 @@ export class NetworkMonitor {
   /** `true` while the monitor is actively listening for network changes. */
   get running(): boolean {
     return this.#isRunning;
+  }
+
+  /**
+   * The last network status seen by this monitor instance, or `null` if
+   * `.start()` has never been called (i.e., the monitor has not yet observed
+   * any state).
+   */
+  get status(): NetworkStatus | null {
+    return this.#currentStatus;
   }
 
   // ── Private helpers ────────────────────────────────────────────────────────

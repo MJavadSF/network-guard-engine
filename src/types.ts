@@ -24,9 +24,9 @@ export type NetworkMessages = {
  * Fields are `readonly` — mutation is intentionally prevented.
  */
 export type NetworkEventPayload = {
-  readonly status: NetworkStatus;
+  readonly status:    NetworkStatus;
   /** The resolved human-readable message for this event. */
-  readonly message: string;
+  readonly message:   string;
   /** `true` only during the initial mount check, not on real connection changes. */
   readonly isInitial: boolean;
   readonly timestamp: Date;
@@ -85,11 +85,25 @@ export type NetworkProviderProps = {
 
 /** The object returned by `useNetworkStatus`. */
 export type UseNetworkStatusReturn = {
-  readonly status: NetworkStatus;
-  readonly isOnline: boolean;
-  readonly isOffline: boolean;
+  readonly status:      NetworkStatus;
+  readonly isOnline:    boolean;
+  readonly isOffline:   boolean;
   /** The timestamp of the last status change, or `null` before the first one. */
   readonly lastChanged: Date | null;
+};
+
+/**
+ * The object returned by `useNetworkMonitor`.
+ * Provides imperative control over the underlying `NetworkMonitor` instance
+ * in addition to the reactive status values.
+ */
+export type UseNetworkMonitorReturn = UseNetworkStatusReturn & {
+  /** `true` while the monitor is actively listening for network changes. */
+  readonly isMonitoring: boolean;
+  /** Manually start the monitor (no-op if already running). */
+  readonly start: () => void;
+  /** Manually stop the monitor and cancel any pending debounced callbacks. */
+  readonly stop:  () => void;
 };
 
 // ─── Built-in Handler Options ─────────────────────────────────────────────────
@@ -123,7 +137,7 @@ export type AlertHandlerOptions = {
 export type CustomHandlerOptions = {
   messages?: NetworkMessages;
   /** Receives the resolved message string and the full event payload. */
-  onOnline?: (message: string, payload: NetworkEventPayload) => void;
+  onOnline?:  (message: string, payload: NetworkEventPayload) => void;
   /** Receives the resolved message string and the full event payload. */
   onOffline?: (message: string, payload: NetworkEventPayload) => void;
 };

@@ -2,7 +2,12 @@
 export { NetworkMonitor, createNetworkMonitor } from "./core";
 
 // ─── Built-in Handlers ────────────────────────────────────────────────────────
-export { alertHandler, consoleHandler, customHandler, domBannerHandler } from "./handlers";
+export {
+  alertHandler,
+  consoleHandler,
+  customHandler,
+  domBannerHandler,
+} from "./handlers";
 export type { DomBannerHandlerOptions } from "./handlers";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -16,9 +21,10 @@ export type {
   NetworkMonitorOptions,
   NetworkProviderProps,
   NetworkStatus,
+  UseNetworkMonitorReturn,
   UseNetworkStatusReturn,
 } from "./types";
 
 // ─── React entry point ────────────────────────────────────────────────────────
 // Import from "network-guard-engine/react" — keeps React out of non-React bundles:
-//   import { NetworkProvider, useNetworkStatus } from "network-guard-engine/react";
+//   import { NetworkProvider, useNetworkStatus, useNetworkMonitor } from "network-guard-engine/react";

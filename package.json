@@ -1,6 +1,6 @@
 {
   "name": "network-guard-engine",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Zero-dependency network status monitor with pluggable handlers.",
   "author": {
     "name": "Mohammad Javad",

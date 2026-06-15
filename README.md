@@ -30,13 +30,18 @@ Works in **React**, **Next.js**, and **vanilla JavaScript** — bring your own n
 ## Features
 
 - **Zero runtime dependencies** — core has no dependencies
+- **Rich connection signals** — beyond online/offline, detect **slow** connections, **captive portals** ("connected, no internet"), and **VPN/proxy** (best-effort)
+- **Connection quality** — `good` / `slow` / `captive` / `offline`, plus `effectiveType`, `downlink`, `rtt`, `saveData`, and transport `type` from the Network Information API
+- **Active reachability probe** — optional captive-portal detection via a cache-busted endpoint
+- **VPN/proxy heuristic** — timezone mismatch, abnormal RTT, optional WebRTC probe, or your own resolver
 - **SSR-safe** — all browser APIs are properly guarded
-- **Pluggable architecture** — use any notification system
-- **Debounced events** — prevents flicker on unstable connections
-- **Fully typed** — built with TypeScript
+- **Localization-ready** — every surfaced string comes from `messages`; built-in defaults are English and fully overridable (no hard-coded UI text)
+- **Pluggable architecture** — observer `subscribe()` API + use any notification system
+- **Revalidate on focus / visibility** — re-checks connection when the tab returns
+- **Debounced events** — prevents flicker on unstable connections; duplicate consecutive events suppressed
+- **Fully typed** — built with TypeScript, strict settings
 - **Tree-shakeable** — framework integrations are isolated entry points
-- **React 19 compatible** — uses ref-stabilized callbacks, no stale closures
-- **Framework-specific entry points** — `react`, `next`, `handlers`
+- **Framework adapters** — `react`, `next`, `vue`, `svelte`, `solid`, plus framework-agnostic `core` / `handlers`
 
 ---
 
@@ -49,6 +54,10 @@ pnpm add network-guard-engine
 # or
 yarn add network-guard-engine
 ```
+
+Framework adapters are optional peer dependencies — install only what you use
+(`react`, `vue`, `svelte`, or `solid-js`). The core and `handlers` entry points
+need nothing.
 
 ---
 
@@ -120,6 +129,84 @@ console.log(monitor.status);  // "online" | "offline" | null
 // Stop and restart
 monitor.stop();
 monitor.start();
+```
+
+---
+
+## Connection Quality & Detection
+
+Beyond binary online/offline, the monitor surfaces a qualitative assessment and
+rich connection details. Everything degrades gracefully to `"unknown"`/`null`
+where the platform doesn't expose the signal (e.g. the Network Information API
+is unavailable in Safari and Firefox).
+
+```ts
+import { createNetworkMonitor } from "network-guard-engine";
+
+const monitor = createNetworkMonitor({
+  // All strings are user-supplied; defaults are English.
+  messages: {
+    offline: "You are offline.",
+    slow:    "Your connection is slow.",
+    captive: "Connected, but no internet access.",
+    vpn:     "A VPN or proxy was detected.",
+  },
+
+  onOffline: ({ message }) => banner(message),
+  onSlow:    ({ connection }) => banner(`Slow (${connection.effectiveType})`),
+  onCaptive: ({ message }) => banner(message),
+  onVpn:     ({ message }) => banner(message),
+
+  // Optional: active reachability probe (captive-portal detection).
+  reachability: {
+    enabled: true,
+    url: "https://www.gstatic.com/generate_204", // your own endpoint is better
+    timeoutMs: 5000,
+    intervalMs: 0, // >0 to poll while online
+  },
+
+  // Optional: best-effort VPN/proxy heuristic.
+  vpn: {
+    enabled: true,
+    expectedTimezone: "Europe/Berlin", // mismatch raises likelihood
+    suspiciousRttMs: 400,
+    useWebRtc: false,                  // opt-in; privacy-sensitive
+    // resolver: async () => callMyBackend(), // authoritative override
+  },
+});
+```
+
+### `ConnectionInfo` snapshot
+
+`monitor.getConnection()` and `payload.connection` return a frozen snapshot:
+
+| Field           | Type                                                 | Notes |
+|-----------------|------------------------------------------------------|-------|
+| `status`        | `"online" \| "offline"`                              | Coarse state |
+| `quality`       | `"good" \| "slow" \| "captive" \| "offline" \| "unknown"` | Qualitative |
+| `type`          | `"wifi" \| "cellular" \| "ethernet" \| …`            | Transport |
+| `effectiveType` | `"slow-2g" \| "2g" \| "3g" \| "4g" \| "unknown"`     | NIC class |
+| `downlink`      | `number \| null`                                     | Mbit/s estimate |
+| `rtt`           | `number \| null`                                     | ms estimate |
+| `saveData`      | `boolean`                                            | Save-Data header |
+| `isSlow`        | `boolean`                                            | Derived |
+| `vpn`           | `"likely" \| "possible" \| "unlikely" \| "unknown"`  | Heuristic |
+| `reachable`     | `boolean \| null`                                    | Last probe result |
+
+> **VPN detection is heuristic.** Browsers expose no authoritative VPN flag, so
+> the result is a confidence level. For certainty, supply a `resolver` that
+> checks the client IP against known datacenter/VPN ranges on your backend.
+
+### Framework-agnostic observer API
+
+No framework? Subscribe directly:
+
+```ts
+const monitor = createNetworkMonitor();
+const unsubscribe = monitor.subscribe((e) => {
+  render(e.quality, e.message);
+});
+// later: unsubscribe();
 ```
 
 ---
@@ -338,6 +425,77 @@ Hooks are available from the `/next` entry too:
 "use client";
 import { useNetworkStatus } from "network-guard-engine/next";
 ```
+
+---
+
+## Vue Integration
+
+Import from `network-guard-engine/vue` (peer dependency: `vue >= 3`).
+
+```vue
+<script setup lang="ts">
+import { useNetworkStatus } from "network-guard-engine/vue";
+
+const { isOffline, isSlow, quality, connection } = useNetworkStatus({
+  reachability: { enabled: true },
+  messages: { offline: "You are offline." },
+});
+</script>
+
+<template>
+  <div v-if="isOffline" class="banner">Offline</div>
+  <div v-else-if="isSlow" class="banner warn">Slow ({{ connection.effectiveType }})</div>
+</template>
+```
+
+The composable auto-stops the monitor on scope dispose. It exposes
+`status`, `isOnline`, `isOffline`, `quality`, `isSlow`, `isCaptive`, `vpn`,
+`connection`, `lastChanged`, `refresh()`, and `stop()`.
+
+---
+
+## Svelte Integration
+
+Import from `network-guard-engine/svelte` (peer dependency: `svelte >= 4`).
+Returns a readable store; the monitor runs while the store has subscribers.
+
+```svelte
+<script lang="ts">
+  import { networkStatus } from "network-guard-engine/svelte";
+  const net = networkStatus({ reachability: { enabled: true } });
+</script>
+
+{#if $net.isOffline}
+  <div class="banner">Offline</div>
+{:else if $net.isSlow}
+  <div class="banner warn">Slow connection</div>
+{/if}
+```
+
+---
+
+## Solid Integration
+
+Import from `network-guard-engine/solid` (peer dependency: `solid-js >= 1`).
+Cleans up automatically via `onCleanup`.
+
+```tsx
+import { Show } from "solid-js";
+import { useNetworkStatus } from "network-guard-engine/solid";
+
+function Banner() {
+  const { isOffline, isSlow } = useNetworkStatus();
+  return (
+    <>
+      <Show when={isOffline()}><div class="banner">Offline</div></Show>
+      <Show when={isSlow()}><div class="banner warn">Slow</div></Show>
+    </>
+  );
+}
+```
+
+Accessors returned: `status`, `isOnline`, `isOffline`, `quality`, `isSlow`,
+`isCaptive`, `vpn`, `connection`, `lastChanged`, plus `refresh()`.
 
 ---
 

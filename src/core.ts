@@ -1,181 +1,367 @@
 import type {
+  ConnectionInfo,
+  ConnectionQuality,
   NetworkEventPayload,
   NetworkHandler,
   NetworkMessages,
   NetworkMonitorOptions,
   NetworkStatus,
+  Unsubscribe,
+  VpnLikelihood,
 } from "./types";
+import {
+  buildConnectionInfo,
+  detectVpn,
+  observeConnectionChange,
+  probeReachability,
+  readOnlineStatus,
+} from "./detectors";
 
-// ─── Internal Defaults ────────────────────────────────────────────────────────
+// ─── Internal Defaults (English; fully overridable via `messages`) ────────────
 
 const DEFAULT_MESSAGES = {
-  online:         "Back online",
-  offline:        "You are offline. Please check your connection.",
+  online: "Back online",
+  offline: "You are offline. Please check your connection.",
   offlineOnMount: "No internet connection. Please check your network.",
+  slow: "Your connection is slow.",
+  captive: "Connected, but no internet access.",
+  vpn: "A VPN or proxy connection was detected.",
 } as const satisfies Required<NetworkMessages>;
+
+type EventKind = "online" | "offline" | "slow" | "captive" | "vpn";
 
 // ─── Internal Helpers ─────────────────────────────────────────────────────────
 
 function resolveMessage(
-  status:    NetworkStatus,
+  kind: EventKind,
   isInitial: boolean,
-  messages:  Required<NetworkMessages>,
+  messages: Required<NetworkMessages>,
 ): string {
-  if (status === "offline" && isInitial) return messages.offlineOnMount;
-  return status === "online" ? messages.online : messages.offline;
+  switch (kind) {
+    case "online":
+      return messages.online;
+    case "offline":
+      return isInitial ? messages.offlineOnMount : messages.offline;
+    case "slow":
+      return messages.slow;
+    case "captive":
+      return messages.captive;
+    case "vpn":
+      return messages.vpn;
+  }
 }
 
-function buildPayload(
-  status:    NetworkStatus,
-  isInitial: boolean,
-  messages:  Required<NetworkMessages>,
-): NetworkEventPayload {
-  return Object.freeze({
-    status,
-    isInitial,
-    timestamp: new Date(),
-    message:   resolveMessage(status, isInitial, messages),
-  });
+function statusFor(kind: EventKind): NetworkStatus {
+  return kind === "offline" ? "offline" : "online";
+}
+
+function qualityFor(kind: EventKind, connection: ConnectionInfo): ConnectionQuality {
+  if (kind === "offline") return "offline";
+  if (kind === "captive") return "captive";
+  if (kind === "slow") return "slow";
+  return connection.quality;
 }
 
 // ─── NetworkMonitor ───────────────────────────────────────────────────────────
 
 /**
- * A lightweight, zero-dependency class that monitors browser network status.
+ * A lightweight, dependency-free class that monitors network status and
+ * quality across browsers and other JS runtimes.
  *
  * Key characteristics:
- * - **SSR-safe**: All `window` / `navigator` access is guarded; safe to
+ * - **SSR-safe**: all `window` / `navigator` access is guarded; safe to
  *   instantiate on the server and call `.start()` only client-side.
- * - **Debounced**: Status changes are delayed by `debounce` ms to avoid false
+ * - **Rich signals**: beyond online/offline, detects *slow* connections
+ *   (Network Information API), *captive portals* (active reachability probe),
+ *   and *VPN/proxy* (best-effort heuristic).
+ * - **Debounced**: status changes are delayed by `debounce` ms to avoid false
  *   flicker on unstable connections.
- * - **Immutable payloads**: Every `NetworkEventPayload` is frozen, preventing
- *   accidental mutation inside handlers.
- * - **Private fields**: Internal state uses native `#` class fields, which are
- *   truly private at runtime (not just a TypeScript convention).
+ * - **Immutable payloads**: every `NetworkEventPayload` is frozen.
+ * - **Framework-agnostic**: use the class directly, the `subscribe()` observer
+ *   API, or any of the framework adapters (React, Vue, Svelte, Solid, vanilla).
+ * - **Localization-ready**: all surfaced text comes from `messages`; built-in
+ *   defaults are English and fully overridable.
  *
- * @example Basic usage
+ * @example
  * ```ts
  * const monitor = new NetworkMonitor({
- *   onOnline:  ({ message }) => console.log(message),
  *   onOffline: ({ message }) => console.warn(message),
- * }).start();
- *
- * // Later — stop listening and clean up:
- * monitor.stop();
- * ```
- *
- * @example Custom messages
- * ```ts
- * const monitor = new NetworkMonitor({
- *   messages:  { online: "Connected!", offline: "Lost connection." },
- *   onOnline:  ({ message }) => toast.success(message),
- *   onOffline: ({ message }) => toast.error(message, { duration: Infinity }),
+ *   onSlow:    ({ connection }) => console.warn("slow", connection.effectiveType),
+ *   reachability: { enabled: true },
+ *   vpn: { enabled: true, expectedTimezone: "Europe/Berlin" },
  * }).start();
  * ```
  */
 export class NetworkMonitor {
-
-  // ── Private state ──────────────────────────────────────────────────────────
-
-  readonly #debounceMs:   number;
-  readonly #onOnline:     NetworkHandler | undefined;
-  readonly #onOffline:    NetworkHandler | undefined;
+  // ── Private config ─────────────────────────────────────────────────────────
+  readonly #debounceMs: number;
   readonly #checkOnMount: boolean;
-  readonly #messages:     Required<NetworkMessages>;
+  readonly #revalidateOnFocus: boolean;
+  readonly #messages: Required<NetworkMessages>;
+  readonly #options: NetworkMonitorOptions;
 
-  #debounceTimer:   ReturnType<typeof setTimeout> | null = null;
-  #removeListeners: (() => void) | null                  = null;
-  #isRunning:       boolean                              = false;
-  // Tracks the last known status so callers can query it synchronously.
-  #currentStatus:   NetworkStatus | null                 = null;
+  // Direct handlers (kept for the existing options-based API).
+  readonly #onOnline: NetworkHandler | undefined;
+  readonly #onOffline: NetworkHandler | undefined;
+  readonly #onSlow: NetworkHandler | undefined;
+  readonly #onCaptive: NetworkHandler | undefined;
+  readonly #onVpn: NetworkHandler | undefined;
+  readonly #onChange: NetworkHandler | undefined;
 
-  // ── Constructor ────────────────────────────────────────────────────────────
+  // ── Private state ────────────────────────────────────────────────────────
+  #debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  #reachabilityTimer: ReturnType<typeof setInterval> | null = null;
+  #teardown: Array<() => void> = [];
+  #isRunning = false;
+  #currentStatus: NetworkStatus | null = null;
+  #currentQuality: ConnectionQuality = "unknown";
+  #reachable: boolean | null = null;
+  #vpn: VpnLikelihood = "unknown";
+  #lastKind: EventKind | null = null;
+
+  // Subscriber registry (observer pattern, framework-agnostic).
+  readonly #subscribers = new Set<NetworkHandler>();
 
   constructor(options: NetworkMonitorOptions = {}) {
-    this.#debounceMs   = options.debounce     ?? 500;
-    this.#onOnline     = options.onOnline;
-    this.#onOffline    = options.onOffline;
+    this.#options = options;
+    this.#debounceMs = options.debounce ?? 500;
     this.#checkOnMount = options.checkOnMount ?? true;
-    this.#messages     = { ...DEFAULT_MESSAGES, ...options.messages };
+    this.#revalidateOnFocus = options.revalidateOnFocus ?? true;
+    this.#messages = { ...DEFAULT_MESSAGES, ...options.messages };
+    this.#onOnline = options.onOnline;
+    this.#onOffline = options.onOffline;
+    this.#onSlow = options.onSlow;
+    this.#onCaptive = options.onCaptive;
+    this.#onVpn = options.onVpn;
+    this.#onChange = options.onChange;
   }
 
   // ── Public API ─────────────────────────────────────────────────────────────
 
   /**
-   * Attach `online` / `offline` event listeners and begin monitoring.
-   *
-   * - No-op if already running or called in a non-browser environment.
-   * - If `checkOnMount` is `true` and the browser is already offline, the
-   *   `onOffline` handler fires synchronously before listeners are attached.
-   *
-   * @returns `this` — enables fluent chaining: `new NetworkMonitor(...).start()`
+   * Attach listeners and begin monitoring.
+   * No-op if already running or in a non-browser environment.
+   * @returns `this` for chaining.
    */
   start(): this {
     if (typeof window === "undefined" || this.#isRunning) return this;
 
-    this.#isRunning     = true;
-    this.#currentStatus = navigator.onLine ? "online" : "offline";
+    this.#isRunning = true;
+    this.#currentStatus = readOnlineStatus();
 
-    if (this.#checkOnMount && !navigator.onLine) {
-      this.#onOffline?.(buildPayload("offline", true, this.#messages));
+    // Initial offline check.
+    if (this.#checkOnMount && this.#currentStatus === "offline") {
+      this.#emit("offline", true);
+    } else if (this.#currentStatus === "online") {
+      // Kick off async quality/reachability/vpn evaluation without blocking.
+      void this.#evaluate(true);
     }
 
-    const handleOnline = (): void => {
-      this.#clearDebounce();
-      this.#debounceTimer = setTimeout(() => {
-        this.#currentStatus = "online";
-        this.#onOnline?.(buildPayload("online", false, this.#messages));
-      }, this.#debounceMs);
-    };
-
-    const handleOffline = (): void => {
-      this.#clearDebounce();
-      this.#debounceTimer = setTimeout(() => {
-        this.#currentStatus = "offline";
-        this.#onOffline?.(buildPayload("offline", false, this.#messages));
-      }, this.#debounceMs);
-    };
-
-    window.addEventListener("online",  handleOnline);
+    // online / offline events.
+    const handleOnline = () => this.#schedule("online");
+    const handleOffline = () => this.#schedule("offline");
+    window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
-
-    this.#removeListeners = (): void => {
-      window.removeEventListener("online",  handleOnline);
+    this.#teardown.push(() => {
+      window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
-    };
+    });
+
+    // Network Information API change events (effectiveType/downlink/rtt).
+    this.#teardown.push(observeConnectionChange(() => void this.#evaluate(false)));
+
+    // Revalidate on focus / visibility.
+    if (this.#revalidateOnFocus && typeof document !== "undefined") {
+      const onVisible = () => {
+        if (document.visibilityState === "visible") void this.#evaluate(false);
+      };
+      const onFocus = () => void this.#evaluate(false);
+      document.addEventListener("visibilitychange", onVisible);
+      window.addEventListener("focus", onFocus);
+      this.#teardown.push(() => {
+        document.removeEventListener("visibilitychange", onVisible);
+        window.removeEventListener("focus", onFocus);
+      });
+    }
+
+    // Reachability polling.
+    const reach = this.#options.reachability;
+    if (reach?.enabled && reach.intervalMs && reach.intervalMs > 0) {
+      this.#reachabilityTimer = setInterval(() => {
+        if (readOnlineStatus() === "online") void this.#evaluate(false);
+      }, reach.intervalMs);
+    }
 
     return this;
   }
 
   /**
-   * Remove all event listeners and cancel any pending debounced callbacks.
+   * Remove all listeners, cancel timers and pending debounced callbacks.
    * Safe to call multiple times.
-   *
-   * @returns `this` — enables chaining.
+   * @returns `this` for chaining.
    */
   stop(): this {
     this.#clearDebounce();
-    this.#removeListeners?.();
-    this.#removeListeners = null;
-    this.#isRunning       = false;
+    if (this.#reachabilityTimer !== null) {
+      clearInterval(this.#reachabilityTimer);
+      this.#reachabilityTimer = null;
+    }
+    for (const fn of this.#teardown) fn();
+    this.#teardown = [];
+    this.#isRunning = false;
     return this;
   }
 
-  /** `true` while the monitor is actively listening for network changes. */
+  /**
+   * Subscribe to every network event (online, offline, slow, captive, vpn).
+   * Works without any framework. Returns an unsubscribe function.
+   *
+   * @example
+   * ```ts
+   * const off = monitor.subscribe((e) => render(e.quality, e.message));
+   * // later: off();
+   * ```
+   */
+  subscribe(handler: NetworkHandler): Unsubscribe {
+    this.#subscribers.add(handler);
+    return () => {
+      this.#subscribers.delete(handler);
+    };
+  }
+
+  /** Force an immediate quality + reachability + VPN re-evaluation. */
+  refresh(): this {
+    if (this.#isRunning) void this.#evaluate(false);
+    return this;
+  }
+
+  /** A frozen snapshot of the current connection details. */
+  getConnection(): ConnectionInfo {
+    return buildConnectionInfo({ reachable: this.#reachable, vpn: this.#vpn });
+  }
+
+  /** `true` while actively monitoring. */
   get running(): boolean {
     return this.#isRunning;
   }
 
-  /**
-   * The last network status seen by this monitor instance, or `null` if
-   * `.start()` has never been called (i.e., the monitor has not yet observed
-   * any state).
-   */
+  /** The last coarse status seen, or `null` if never started. */
   get status(): NetworkStatus | null {
     return this.#currentStatus;
   }
 
-  // ── Private helpers ────────────────────────────────────────────────────────
+  /** The last qualitative assessment. */
+  get quality(): ConnectionQuality {
+    return this.#currentQuality;
+  }
+
+  // ── Private: scheduling & evaluation ────────────────────────────────────────
+
+  #schedule(kind: "online" | "offline"): void {
+    this.#clearDebounce();
+    this.#debounceTimer = setTimeout(() => {
+      if (kind === "offline") {
+        this.#currentStatus = "offline";
+        this.#reachable = null;
+        this.#emit("offline", false);
+      } else {
+        this.#currentStatus = "online";
+        void this.#evaluate(false);
+      }
+    }, this.#debounceMs);
+  }
+
+  /**
+   * Async pipeline run on (re)connect, focus, NIC change, or manual refresh:
+   * reachability probe → VPN heuristic → decide event kind → emit if changed.
+   */
+  async #evaluate(isInitial: boolean): Promise<void> {
+    if (readOnlineStatus() === "offline") {
+      this.#currentStatus = "offline";
+      this.#emit("offline", isInitial);
+      return;
+    }
+
+    this.#currentStatus = "online";
+
+    // Active reachability (captive portal) — only if enabled.
+    const reach = this.#options.reachability;
+    if (reach?.enabled) {
+      this.#reachable = await probeReachability(reach);
+    }
+
+    // VPN heuristic — only if enabled.
+    if (this.#options.vpn?.enabled) {
+      this.#vpn = await detectVpn(this.#options.vpn);
+    }
+
+    const info = buildConnectionInfo({ reachable: this.#reachable, vpn: this.#vpn });
+
+    // Decide the most salient event kind for this state.
+    let kind: EventKind = "online";
+    if (info.quality === "captive") kind = "captive";
+    else if (info.quality === "slow") kind = "slow";
+
+    // Emit the "online" transition first if we just came back.
+    this.#emit(kind, isInitial, info);
+
+    // Surface VPN as an additional signal (does not replace the primary event).
+    if (this.#vpn === "likely") {
+      this.#emit("vpn", isInitial, info);
+    }
+  }
+
+  // ── Private: emit ───────────────────────────────────────────────────────────
+
+  #emit(kind: EventKind, isInitial: boolean, info?: ConnectionInfo): void {
+    const connection =
+      info ?? buildConnectionInfo({ reachable: this.#reachable, vpn: this.#vpn });
+    this.#currentQuality = connection.quality;
+
+    // Suppress duplicate consecutive non-initial emissions of the same kind
+    // (e.g. repeated NIC `change` events that don't alter the outcome). VPN
+    // signals are allowed through so they aren't swallowed by a prior event.
+    if (!isInitial && kind === this.#lastKind && kind !== "vpn") return;
+    this.#lastKind = kind;
+
+    const payload: NetworkEventPayload = Object.freeze({
+      status: statusFor(kind),
+      quality: qualityFor(kind, connection),
+      message: resolveMessage(kind, isInitial, this.#messages),
+      isInitial,
+      timestamp: new Date(),
+      connection,
+    });
+
+    // Direct option handlers.
+    switch (kind) {
+      case "online":
+        this.#onOnline?.(payload);
+        break;
+      case "offline":
+        this.#onOffline?.(payload);
+        break;
+      case "slow":
+        this.#onSlow?.(payload);
+        break;
+      case "captive":
+        this.#onCaptive?.(payload);
+        break;
+      case "vpn":
+        this.#onVpn?.(payload);
+        break;
+    }
+    this.#onChange?.(payload);
+
+    // Observer subscribers.
+    for (const sub of this.#subscribers) {
+      try {
+        sub(payload);
+      } catch {
+        /* a faulty subscriber must not break the others */
+      }
+    }
+  }
 
   #clearDebounce(): void {
     if (this.#debounceTimer !== null) {
@@ -188,25 +374,17 @@ export class NetworkMonitor {
 // ─── Factory ──────────────────────────────────────────────────────────────────
 
 /**
- * Convenience factory — creates a `NetworkMonitor` and immediately calls `.start()`.
- *
- * Prefer this over `new NetworkMonitor(...).start()` when you don't need a
- * reference to the class instance before it starts listening.
+ * Convenience factory — creates a `NetworkMonitor` and immediately starts it.
  *
  * @example
  * ```ts
  * const monitor = createNetworkMonitor({
- *   messages:  { online: "Connected!", offline: "Connection lost." },
- *   onOnline:  ({ message, timestamp }) => console.info(message, timestamp),
- *   onOffline: ({ message })           => console.warn(message),
+ *   onOffline: ({ message }) => console.warn(message),
+ *   onSlow:    ({ message }) => console.warn(message),
  * });
- *
- * // Later — cleanup:
- * monitor.stop();
+ * // later: monitor.stop();
  * ```
  */
-export function createNetworkMonitor(
-  options?: NetworkMonitorOptions,
-): NetworkMonitor {
+export function createNetworkMonitor(options?: NetworkMonitorOptions): NetworkMonitor {
   return new NetworkMonitor(options).start();
 }

@@ -8,10 +8,17 @@ import type {
 
 // ─── Internal Utility ─────────────────────────────────────────────────────────
 
-/** A matched pair of handlers, ready to spread into monitor/provider options. */
+/**
+ * A matched set of handlers, ready to spread into monitor/provider options.
+ * `onOnline`/`onOffline` are always present; the richer events are included
+ * when the adapter supports them.
+ */
 type HandlerPair = {
-  readonly onOnline:  NetworkHandler;
-  readonly onOffline: NetworkHandler;
+  readonly onOnline:   NetworkHandler;
+  readonly onOffline:  NetworkHandler;
+  readonly onSlow?:    NetworkHandler;
+  readonly onCaptive?: NetworkHandler;
+  readonly onVpn?:     NetworkHandler;
 };
 
 // ─── consoleHandler ───────────────────────────────────────────────────────────
@@ -57,6 +64,9 @@ export function consoleHandler(options: ConsoleHandlerOptions = {}): HandlerPair
   return {
     onOnline:  (payload) => console[onlineLevel](format(payload, messages.online)),
     onOffline: (payload) => console[offlineLevel](format(payload, messages.offline)),
+    onSlow:    (payload) => console[offlineLevel](format(payload, messages.slow)),
+    onCaptive: (payload) => console[offlineLevel](format(payload, messages.captive)),
+    onVpn:     (payload) => console[offlineLevel](format(payload, messages.vpn)),
   };
 }
 
@@ -151,7 +161,7 @@ export function alertHandler(options: AlertHandlerOptions = {}): HandlerPair {
  * ```
  */
 export function customHandler(options: CustomHandlerOptions): HandlerPair {
-  const { messages = {}, onOnline, onOffline } = options;
+  const { messages = {}, onOnline, onOffline, onSlow, onCaptive, onVpn } = options;
 
   return {
     onOnline: (payload) => {
@@ -164,6 +174,18 @@ export function customHandler(options: CustomHandlerOptions): HandlerPair {
         payload.message;
       onOffline?.(message, { ...payload, message });
     },
+    onSlow: (payload) => {
+      const message = messages.slow ?? payload.message;
+      onSlow?.(message, { ...payload, message });
+    },
+    onCaptive: (payload) => {
+      const message = messages.captive ?? payload.message;
+      onCaptive?.(message, { ...payload, message });
+    },
+    onVpn: (payload) => {
+      const message = messages.vpn ?? payload.message;
+      onVpn?.(message, { ...payload, message });
+    },
   };
 }
 
@@ -172,9 +194,11 @@ export function customHandler(options: CustomHandlerOptions): HandlerPair {
 /** Options accepted by `domBannerHandler`. */
 export type DomBannerHandlerOptions = {
   messages?: {
-    online?:        string;
-    offline?:       string;
+    online?:         string;
+    offline?:        string;
     offlineOnMount?: string;
+    slow?:           string;
+    captive?:        string;
   };
   /**
    * Where to mount the banner element.
@@ -192,6 +216,11 @@ export type DomBannerHandlerOptions = {
    * Merged on top of the default online styles.
    */
   onlineStyle?: Partial<CSSStyleDeclaration>;
+  /**
+   * Additional inline styles applied to the banner while slow/degraded.
+   * Merged on top of the default warning styles.
+   */
+  slowStyle?: Partial<CSSStyleDeclaration>;
   /**
    * How long (ms) the "back online" banner remains visible before hiding.
    * Set to `0` to keep it visible until the next status change.
@@ -282,7 +311,7 @@ export function domBannerHandler(options: DomBannerHandlerOptions = {}): Handler
     }
   };
 
-  const show = (text: string, isOffline: boolean): void => {
+  const show = (text: string, state: "online" | "offline" | "warn"): void => {
     if (hideTimer) {
       clearTimeout(hideTimer);
       hideTimer = null;
@@ -291,15 +320,24 @@ export function domBannerHandler(options: DomBannerHandlerOptions = {}): Handler
     const el = ensureBanner();
     el.textContent = text;
 
+    const palette =
+      state === "offline" ? "#ef4444" : state === "warn" ? "#f59e0b" : "#22c55e";
+    const extra =
+      state === "offline"
+        ? (options.offlineStyle ?? {})
+        : state === "warn"
+          ? (options.slowStyle ?? {})
+          : (options.onlineStyle ?? {});
+
     Object.assign(el.style, {
-      background: isOffline ? "#ef4444" : "#22c55e",
+      background: palette,
       color:      "#fff",
       transform:  "translateY(0)",
       opacity:    "1",
-      ...(isOffline ? (options.offlineStyle ?? {}) : (options.onlineStyle ?? {})),
+      ...extra,
     } satisfies Partial<CSSStyleDeclaration>);
 
-    if (!isOffline && onlineDuration > 0) {
+    if (state === "online" && onlineDuration > 0) {
       hideTimer = setTimeout(hide, onlineDuration);
     }
   };
@@ -307,12 +345,14 @@ export function domBannerHandler(options: DomBannerHandlerOptions = {}): Handler
   // ── Handler pair ───────────────────────────────────────────────────────────
 
   return {
-    onOnline:  (payload) => show(messages.online ?? payload.message, false),
+    onOnline:  (payload) => show(messages.online ?? payload.message, "online"),
     onOffline: (payload) => {
       const msg =
         (payload.isInitial ? messages.offlineOnMount : messages.offline) ??
         payload.message;
-      show(msg, true);
+      show(msg, "offline");
     },
+    onSlow:    (payload) => show(messages.slow ?? payload.message, "warn"),
+    onCaptive: (payload) => show(messages.captive ?? payload.message, "warn"),
   };
 }

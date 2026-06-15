@@ -1,3 +1,1 @@
-"use client";
-
-export { NetworkProvider, useNetworkStatus } from "./react";
+export { NetworkProvider, useNetworkStatus, useNetworkMonitor } from "./react";

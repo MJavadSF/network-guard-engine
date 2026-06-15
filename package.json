@@ -1,7 +1,7 @@
 {
   "name": "network-guard-engine",
-  "version": "1.0.3",
-  "description": "Zero-dependency network status monitor with pluggable handlers.",
+  "version": "1.1.0",
+  "description": "Zero-dependency network status monitor \u2014 detects offline, slow connections, captive portals and VPN/proxy, with pluggable handlers and React/Vue/Svelte/Solid/Next adapters. Framework-agnostic; all text is user-supplied.",
   "author": {
     "name": "Mohammad Javad",
     "email": "mjavadsf72@gmail.com",
@@ -30,6 +30,21 @@
       "import": "./dist/handlers.js",
       "require": "./dist/handlers.cjs",
       "types": "./dist/handlers.d.ts"
+    },
+    "./vue": {
+      "import": "./dist/vue.js",
+      "require": "./dist/vue.cjs",
+      "types": "./dist/vue.d.ts"
+    },
+    "./svelte": {
+      "import": "./dist/svelte.js",
+      "require": "./dist/svelte.cjs",
+      "types": "./dist/svelte.d.ts"
+    },
+    "./solid": {
+      "import": "./dist/solid.js",
+      "require": "./dist/solid.cjs",
+      "types": "./dist/solid.d.ts"
     }
   },
   "main": "./dist/index.cjs",
@@ -37,18 +52,33 @@
   "types": "./dist/index.d.ts",
   "files": [
     "dist",
-    "src"
+    "src",
+    "CHANGELOG.md",
+    "scripts"
   ],
   "scripts": {
-    "build": "tsup",
+    "build": "tsup && node scripts/add-use-client.mjs",
     "dev": "tsup --watch",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run build && npm run typecheck"
   },
   "peerDependencies": {
-    "react": ">=19.0.0"
+    "react": ">=18.0.0",
+    "vue": ">=3.0.0",
+    "svelte": ">=4.0.0",
+    "solid-js": ">=1.0.0"
   },
   "peerDependenciesMeta": {
     "react": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    },
+    "solid-js": {
       "optional": true
     }
   },
@@ -56,6 +86,34 @@
     "@types/react": "^19.0.0",
     "react": "^19.0.0",
     "tsup": "^8.0.0",
-    "typescript": "^6.0.0"
-  }
+    "typescript": "^6.0.0",
+    "vue": "^3.4.0",
+    "svelte": "^4.2.0",
+    "solid-js": "^1.8.0"
+  },
+  "keywords": [
+    "network",
+    "online",
+    "offline",
+    "connectivity",
+    "navigator",
+    "monitor",
+    "vpn",
+    "proxy",
+    "captive-portal",
+    "slow-connection",
+    "connection-quality",
+    "network-information-api",
+    "reachability",
+    "react",
+    "vue",
+    "svelte",
+    "solid",
+    "nextjs",
+    "ssr",
+    "zero-dependency",
+    "typescript",
+    "hook",
+    "store"
+  ]
 }

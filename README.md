@@ -1,7 +1,11 @@
 # network-guard-engine
 
-Zero-dependency network status monitor with pluggable notification handlers.\
-Works in **React**, **Next.js**, and **vanilla JavaScript** — bring your own notification system or use none at all.
+[![npm version](https://img.shields.io/npm/v/network-guard-engine.svg)](https://www.npmjs.com/package/network-guard-engine)
+[![license](https://img.shields.io/npm/l/network-guard-engine.svg)](./LICENSE)
+[![types](https://img.shields.io/npm/types/network-guard-engine.svg)](./dist/index.d.ts)
+
+Zero-dependency network status monitor with rich connection signals and pluggable notification handlers.\
+Works in **React**, **Next.js**, **Vue**, **Svelte**, **Solid**, and **vanilla JavaScript** — bring your own notification system or use none at all.
 
 ---
 
@@ -11,16 +15,20 @@ Works in **React**, **Next.js**, and **vanilla JavaScript** — bring your own n
 - [Installation](#installation)
 - [Quick Start](#quick-start)
 - [Vanilla JavaScript](#vanilla-javascript)
+- [Connection Quality & Detection](#connection-quality--detection)
 - [React Integration](#react-integration)
-    - [useNetworkStatus](#usenetworkstatus)
-    - [useNetworkMonitor](#usenetworkmonitor)
-    - [NetworkProvider](#networkprovider)
+  - [useNetworkStatus](#usenetworkstatus)
+  - [useNetworkMonitor](#usenetworkmonitor)
+  - [NetworkProvider](#networkprovider)
 - [Next.js Integration](#nextjs-integration)
+- [Vue Integration](#vue-integration)
+- [Svelte Integration](#svelte-integration)
+- [Solid Integration](#solid-integration)
 - [Built-in Handlers](#built-in-handlers)
-    - [consoleHandler](#consolehandler)
-    - [alertHandler](#alerthandler)
-    - [customHandler](#customhandler)
-    - [domBannerHandler](#dombannerhandler)
+  - [consoleHandler](#consolehandler)
+  - [alertHandler](#alerthandler)
+  - [customHandler](#customhandler)
+  - [domBannerHandler](#dombannerhandler)
 - [API Reference](#api-reference)
 - [Browser Support](#browser-support)
 - [TypeScript](#typescript)
@@ -32,7 +40,7 @@ Works in **React**, **Next.js**, and **vanilla JavaScript** — bring your own n
 - **Zero runtime dependencies** — core has no dependencies
 - **Rich connection signals** — beyond online/offline, detect **slow** connections, **captive portals** ("connected, no internet"), and **VPN/proxy** (best-effort)
 - **Connection quality** — `good` / `slow` / `captive` / `offline`, plus `effectiveType`, `downlink`, `rtt`, `saveData`, and transport `type` from the Network Information API
-- **Active reachability probe** — optional captive-portal detection via a cache-busted endpoint
+- **Active reachability probe** — captive-portal detection via `redirect: "manual"` fetch; real internet yields `opaque`, portal redirect yields `opaqueredirect`
 - **VPN/proxy heuristic** — timezone mismatch, abnormal RTT, optional WebRTC probe, or your own resolver
 - **SSR-safe** — all browser APIs are properly guarded
 - **Localization-ready** — every surfaced string comes from `messages`; built-in defaults are English and fully overridable (no hard-coded UI text)
@@ -180,18 +188,18 @@ const monitor = createNetworkMonitor({
 
 `monitor.getConnection()` and `payload.connection` return a frozen snapshot:
 
-| Field           | Type                                                 | Notes |
-|-----------------|------------------------------------------------------|-------|
-| `status`        | `"online" \| "offline"`                              | Coarse state |
-| `quality`       | `"good" \| "slow" \| "captive" \| "offline" \| "unknown"` | Qualitative |
-| `type`          | `"wifi" \| "cellular" \| "ethernet" \| …`            | Transport |
-| `effectiveType` | `"slow-2g" \| "2g" \| "3g" \| "4g" \| "unknown"`     | NIC class |
-| `downlink`      | `number \| null`                                     | Mbit/s estimate |
-| `rtt`           | `number \| null`                                     | ms estimate |
-| `saveData`      | `boolean`                                            | Save-Data header |
-| `isSlow`        | `boolean`                                            | Derived |
-| `vpn`           | `"likely" \| "possible" \| "unlikely" \| "unknown"`  | Heuristic |
-| `reachable`     | `boolean \| null`                                    | Last probe result |
+| Field           | Type                                                      | Notes           |
+|-----------------|-----------------------------------------------------------|-----------------|
+| `status`        | `"online" \| "offline"`                                   | Coarse state    |
+| `quality`       | `"good" \| "slow" \| "captive" \| "offline" \| "unknown"` | Qualitative     |
+| `type`          | `"wifi" \| "cellular" \| "ethernet" \| …`                 | Transport       |
+| `effectiveType` | `"slow-2g" \| "2g" \| "3g" \| "4g" \| "unknown"`          | NIC class       |
+| `downlink`      | `number \| null`                                          | Mbit/s estimate |
+| `rtt`           | `number \| null`                                          | ms estimate     |
+| `saveData`      | `boolean`                                                 | Save-Data header|
+| `isSlow`        | `boolean`                                                 | Derived         |
+| `vpn`           | `"likely" \| "possible" \| "unlikely" \| "unknown"`       | Heuristic       |
+| `reachable`     | `boolean \| null`                                         | Last probe result|
 
 > **VPN detection is heuristic.** Browsers expose no authoritative VPN flag, so
 > the result is a confidence level. For certainty, supply a `resolver` that
@@ -220,22 +228,23 @@ npm install react
 
 ### `useNetworkStatus`
 
-The simplest React hook. Returns the current network status as reactive values.
+The simplest React hook. Returns the current network status and quality as reactive values.
 
 ```tsx
 import { useNetworkStatus } from "network-guard-engine/react";
 
 function App() {
-  const { isOnline, isOffline, status, lastChanged } = useNetworkStatus();
+  const { isOnline, isOffline, isSlow, isCaptive, quality, connection, lastChanged } =
+    useNetworkStatus({
+      reachability: { enabled: true },
+      vpn: { enabled: true, expectedTimezone: "Asia/Tehran" },
+    });
 
   return (
     <>
-      {isOffline && (
-        <div className="banner">
-          You are offline
-          {lastChanged && ` since ${lastChanged.toLocaleTimeString()}`}
-        </div>
-      )}
+      {isOffline && <div className="banner">Offline</div>}
+      {isSlow && <div className="banner warn">Slow ({connection.effectiveType})</div>}
+      {isCaptive && <div className="banner warn">Connected, no internet</div>}
       <main>{/* your app */}</main>
     </>
   );
@@ -244,24 +253,29 @@ function App() {
 
 **Return values:**
 
-| Field         | Type                    | Description                                          |
-|---------------|-------------------------|------------------------------------------------------|
-| `status`      | `"online" \| "offline"` | Current network status                               |
-| `isOnline`    | `boolean`               | Shorthand for `status === "online"`                  |
-| `isOffline`   | `boolean`               | Shorthand for `status === "offline"`                 |
-| `lastChanged` | `Date \| null`          | Timestamp of the last status change, or `null`       |
+| Field         | Type                                                      | Description                            |
+|---------------|-----------------------------------------------------------|----------------------------------------|
+| `status`      | `"online" \| "offline"`                                   | Current network status                 |
+| `isOnline`    | `boolean`                                                 | Shorthand for `status === "online"`    |
+| `isOffline`   | `boolean`                                                 | Shorthand for `status === "offline"`   |
+| `quality`     | `"good" \| "slow" \| "captive" \| "offline" \| "unknown"` | Qualitative assessment                 |
+| `isSlow`      | `boolean`                                                 | Shorthand for `quality === "slow"`     |
+| `isCaptive`   | `boolean`                                                 | Shorthand for `quality === "captive"`  |
+| `vpn`         | `"likely" \| "possible" \| "unlikely" \| "unknown"`       | VPN/proxy likelihood                   |
+| `connection`  | `ConnectionInfo`                                          | Frozen connection snapshot             |
+| `lastChanged` | `Date \| null`                                            | Timestamp of the last status change    |
 
 ---
 
 ### `useNetworkMonitor`
 
-A lower-level hook that provides imperative `start` / `stop` control alongside the reactive status values. Useful when you need to conditionally enable monitoring or expose controls in your UI.
+A lower-level hook that provides imperative `start` / `stop` / `refresh` control alongside the reactive status values.
 
 ```tsx
 import { useNetworkMonitor } from "network-guard-engine/react";
 
 function MonitorPanel() {
-  const { isOnline, isOffline, isMonitoring, start, stop, lastChanged } =
+  const { isOnline, isOffline, isMonitoring, start, stop, refresh, lastChanged } =
     useNetworkMonitor({
       debounce: 800,
       messages: { offline: "Connection interrupted." },
@@ -274,6 +288,7 @@ function MonitorPanel() {
       <button onClick={isMonitoring ? stop : start}>
         {isMonitoring ? "Stop monitoring" : "Start monitoring"}
       </button>
+      <button onClick={refresh}>Refresh</button>
     </div>
   );
 }
@@ -281,25 +296,28 @@ function MonitorPanel() {
 
 **Options:**
 
-| Option         | Type              | Default  | Description                                     |
-|----------------|-------------------|----------|-------------------------------------------------|
-| `debounce`     | `number`          | `500`    | Milliseconds to wait before firing a handler    |
-| `checkOnMount` | `boolean`         | `true`   | Fire offline handler on mount if already offline|
-| `messages`     | `NetworkMessages` | built-in | Custom message strings                          |
+| Option         | Type              | Default  | Description                                      |
+|----------------|-------------------|----------|--------------------------------------------------|
+| `debounce`     | `number`          | `500`    | Milliseconds to wait before firing a handler     |
+| `checkOnMount` | `boolean`         | `true`   | Fire offline handler on mount if already offline |
+| `messages`     | `NetworkMessages` | built-in | Custom message strings                           |
+| `reachability` | `ReachabilityConfig` | —     | Active probe config                              |
+| `vpn`          | `VpnDetectionConfig` | —     | VPN heuristic config                             |
 
 **Return values** (extends `UseNetworkStatusReturn`):
 
-| Field          | Type       | Description                                      |
-|----------------|------------|--------------------------------------------------|
-| `isMonitoring` | `boolean`  | `true` while the monitor is actively listening   |
+| Field          | Type         | Description                                    |
+|----------------|--------------|------------------------------------------------|
+| `isMonitoring` | `boolean`    | `true` while the monitor is actively listening |
 | `start`        | `() => void` | Start monitoring (no-op if already running)    |
 | `stop`         | `() => void` | Stop monitoring and cancel pending debounce    |
+| `refresh`      | `() => void` | Force an immediate re-evaluation               |
 
 ---
 
 ### `NetworkProvider`
 
-A provider component that fires your own notification callbacks on network changes. It has no built-in UI — bring your own toast library, Redux action, or Zustand setter.
+A headless provider component that fires your own notification callbacks on network changes. No built-in UI — bring your own toast library, Redux action, or Zustand setter.
 
 ```tsx
 import { NetworkProvider } from "network-guard-engine/react";
@@ -313,6 +331,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
       messages={{
         online:  "Back online!",
         offline: "Connection lost. Please check your network.",
+        slow:    "Your connection is slow.",
+        captive: "Connected, but no internet access.",
       }}
       onOnline={({ message }) => {
         if (offlineToastId !== null) toast.dismiss(offlineToastId);
@@ -323,6 +343,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
         if (offlineToastId !== null) toast.dismiss(offlineToastId);
         offlineToastId = toast.error(message, { duration: Infinity });
       }}
+      onSlow={({ message }) => toast.warning(message, { duration: 4000 })}
+      onCaptive={({ message }) => toast.error(message, { duration: Infinity })}
+      reachability={{ enabled: true }}
     >
       {children}
     </NetworkProvider>
@@ -332,15 +355,20 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
 **Props:**
 
-| Prop           | Type              | Default  | Description                                              |
-|----------------|-------------------|----------|----------------------------------------------------------|
-| `children`     | `React.ReactNode` | —        | Required. Rendered as-is.                                |
-| `onOnline`     | `NetworkHandler`  | —        | Called when connection is restored                       |
-| `onOffline`    | `NetworkHandler`  | —        | Called when connection is lost                           |
-| `onChange`     | `NetworkHandler`  | —        | Called on both online and offline events                 |
-| `debounce`     | `number`          | `500`    | Milliseconds to debounce before firing handlers          |
-| `checkOnMount` | `boolean`         | `true`   | Fire `onOffline` on mount if already offline             |
-| `messages`     | `NetworkMessages` | built-in | Custom message strings                                   |
+| Prop              | Type              | Default  | Description                                    |
+|-------------------|-------------------|----------|------------------------------------------------|
+| `children`        | `React.ReactNode` | —        | Required. Rendered as-is.                      |
+| `onOnline`        | `NetworkHandler`  | —        | Called when connection is restored             |
+| `onOffline`       | `NetworkHandler`  | —        | Called when connection is lost                 |
+| `onSlow`          | `NetworkHandler`  | —        | Called when connection is slow                 |
+| `onCaptive`       | `NetworkHandler`  | —        | Called on captive portal detection             |
+| `onVpn`           | `NetworkHandler`  | —        | Called when VPN/proxy is likely                |
+| `onChange`        | `NetworkHandler`  | —        | Called on every network event                  |
+| `debounce`        | `number`          | `500`    | Milliseconds to debounce before firing         |
+| `checkOnMount`    | `boolean`         | `true`   | Fire `onOffline` on mount if already offline   |
+| `messages`        | `NetworkMessages` | built-in | Custom message strings                         |
+| `reachability`    | `ReachabilityConfig` | —     | Active probe config                            |
+| `vpn`             | `VpnDetectionConfig` | —     | VPN heuristic config                           |
 
 **Spread with built-in handlers:**
 
@@ -369,18 +397,6 @@ function AppShell({ children }: { children: React.ReactNode }) {
 }
 ```
 
-**With `onChange` (single handler for both events):**
-
-```tsx
-<NetworkProvider
-  onChange={({ status, isInitial, timestamp }) => {
-    analytics.track("network_status_changed", { status, isInitial, timestamp });
-  }}
->
-  {children}
-</NetworkProvider>
-```
-
 ---
 
 ## Next.js Integration
@@ -397,6 +413,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <NetworkProvider
       onOnline={({ message }) => toast.success(message)}
       onOffline={({ message }) => toast.error(message, { duration: Infinity })}
+      onSlow={({ message }) => toast.warning(message, { duration: 4000 })}
+      onCaptive={({ message }) => toast.error(message, { duration: Infinity })}
+      reachability={{ enabled: true }}
     >
       {children}
     </NetworkProvider>
@@ -436,7 +455,7 @@ Import from `network-guard-engine/vue` (peer dependency: `vue >= 3`).
 <script setup lang="ts">
 import { useNetworkStatus } from "network-guard-engine/vue";
 
-const { isOffline, isSlow, quality, connection } = useNetworkStatus({
+const { isOffline, isSlow, isCaptive, quality, connection } = useNetworkStatus({
   reachability: { enabled: true },
   messages: { offline: "You are offline." },
 });
@@ -444,6 +463,7 @@ const { isOffline, isSlow, quality, connection } = useNetworkStatus({
 
 <template>
   <div v-if="isOffline" class="banner">Offline</div>
+  <div v-else-if="isCaptive" class="banner warn">Connected, no internet</div>
   <div v-else-if="isSlow" class="banner warn">Slow ({{ connection.effectiveType }})</div>
 </template>
 ```
@@ -467,6 +487,8 @@ Returns a readable store; the monitor runs while the store has subscribers.
 
 {#if $net.isOffline}
   <div class="banner">Offline</div>
+{:else if $net.isCaptive}
+  <div class="banner warn">Connected, no internet</div>
 {:else if $net.isSlow}
   <div class="banner warn">Slow connection</div>
 {/if}
@@ -484,10 +506,13 @@ import { Show } from "solid-js";
 import { useNetworkStatus } from "network-guard-engine/solid";
 
 function Banner() {
-  const { isOffline, isSlow } = useNetworkStatus();
+  const { isOffline, isSlow, isCaptive } = useNetworkStatus({
+    reachability: { enabled: true },
+  });
   return (
     <>
       <Show when={isOffline()}><div class="banner">Offline</div></Show>
+      <Show when={isCaptive()}><div class="banner warn">Connected, no internet</div></Show>
       <Show when={isSlow()}><div class="banner warn">Slow</div></Show>
     </>
   );
@@ -571,6 +596,8 @@ createNetworkMonitor({
       online:         "Back online!",
       offline:        "Connection lost. Please check your network.",
       offlineOnMount: "No internet connection detected.",
+      slow:           "Your connection is slow.",
+      captive:        "Connected, but no internet access.",
     },
     onOnline: (message) => {
       if (offlineToastId !== null) toast.dismiss(offlineToastId);
@@ -654,13 +681,13 @@ createNetworkMonitor({
 
 **Options:**
 
-| Option           | Type                             | Default         | Description                                           |
-|------------------|----------------------------------|-----------------|-------------------------------------------------------|
-| `messages`       | `NetworkMessages`                | built-in        | Custom text for each status                           |
-| `container`      | `string \| HTMLElement`          | `document.body` | Where to mount the banner element                     |
-| `offlineStyle`   | `Partial<CSSStyleDeclaration>`   | —               | Additional styles applied while offline               |
-| `onlineStyle`    | `Partial<CSSStyleDeclaration>`   | —               | Additional styles applied while online                |
-| `onlineDuration` | `number`                         | `3000`          | How long (ms) the "back online" banner stays visible. Set `0` to keep it until next change. |
+| Option           | Type                           | Default         | Description                                                                 |
+|------------------|--------------------------------|-----------------|-----------------------------------------------------------------------------|
+| `messages`       | `NetworkMessages`              | built-in        | Custom text for each status                                                 |
+| `container`      | `string \| HTMLElement`        | `document.body` | Where to mount the banner element                                           |
+| `offlineStyle`   | `Partial<CSSStyleDeclaration>` | —               | Additional styles applied while offline                                     |
+| `onlineStyle`    | `Partial<CSSStyleDeclaration>` | —               | Additional styles applied while online                                      |
+| `onlineDuration` | `number`                       | `3000`          | How long (ms) the "back online" banner stays visible. Set `0` to keep it until next change. |
 
 ---
 
@@ -672,10 +699,12 @@ Delivered to every handler. All fields are `readonly` — the object is frozen.
 
 ```ts
 type NetworkEventPayload = {
-  readonly status:    "online" | "offline";
-  readonly message:   string;   // resolved human-readable message
-  readonly isInitial: boolean;  // true only on the first mount check
-  readonly timestamp: Date;     // when this event was fired
+  readonly status:     "online" | "offline";
+  readonly quality:    "good" | "slow" | "captive" | "offline" | "unknown";
+  readonly message:    string;        // resolved human-readable message
+  readonly isInitial:  boolean;       // true only on the first mount check
+  readonly timestamp:  Date;          // when this event was fired
+  readonly connection: ConnectionInfo; // frozen connection snapshot
 };
 ```
 
@@ -688,6 +717,9 @@ type NetworkMessages = {
   online?:         string;  // default: "Back online"
   offline?:        string;  // default: "You are offline. Please check your connection."
   offlineOnMount?: string;  // default: "No internet connection. Please check your network."
+  slow?:           string;  // default: "Your connection is slow."
+  captive?:        string;  // default: "Connected, but no internet access."
+  vpn?:            string;  // default: "A VPN or proxy connection was detected."
 };
 ```
 
@@ -696,10 +728,14 @@ type NetworkMessages = {
 ```ts
 new NetworkMonitor(options?: NetworkMonitorOptions): NetworkMonitor
 
-monitor.start():   this           // start listening, returns this (chainable)
-monitor.stop():    this           // stop and cancel pending debounce, returns this
-monitor.running:   boolean        // true while actively listening
-monitor.status:    "online" | "offline" | null  // last known status (null before first start)
+monitor.start():         this                           // start listening (chainable)
+monitor.stop():          this                           // stop and cancel pending debounce
+monitor.refresh():       this                           // force immediate re-evaluation
+monitor.subscribe(fn):   () => void                    // observer pattern; returns unsubscribe
+monitor.getConnection(): ConnectionInfo                 // frozen snapshot of current state
+monitor.running:         boolean                        // true while actively listening
+monitor.status:          "online" | "offline" | null   // last known status (null before start)
+monitor.quality:         ConnectionQuality              // last qualitative assessment
 ```
 
 ### `createNetworkMonitor(options?)`
@@ -711,27 +747,57 @@ createNetworkMonitor(options?: NetworkMonitorOptions): NetworkMonitor
 
 ### `NetworkMonitorOptions`
 
-| Option         | Type              | Default  | Description                                             |
-|----------------|-------------------|----------|---------------------------------------------------------|
-| `debounce`     | `number`          | `500`    | Milliseconds to wait before firing after a status change|
-| `checkOnMount` | `boolean`         | `true`   | Fire `onOffline` immediately on start if already offline|
-| `onOnline`     | `NetworkHandler`  | —        | Called when connection is restored                      |
-| `onOffline`    | `NetworkHandler`  | —        | Called when connection is lost                          |
-| `messages`     | `NetworkMessages` | built-in | Custom message strings                                  |
+| Option               | Type                  | Default  | Description                                              |
+|----------------------|-----------------------|----------|----------------------------------------------------------|
+| `debounce`           | `number`              | `500`    | Milliseconds to wait before firing after a status change |
+| `checkOnMount`       | `boolean`             | `true`   | Fire `onOffline` immediately on start if already offline |
+| `revalidateOnFocus`  | `boolean`             | `true`   | Re-evaluate on tab focus / visibility                    |
+| `onOnline`           | `NetworkHandler`      | —        | Called when connection is restored                       |
+| `onOffline`          | `NetworkHandler`      | —        | Called when connection is lost                           |
+| `onSlow`             | `NetworkHandler`      | —        | Called when connection quality is slow                   |
+| `onCaptive`          | `NetworkHandler`      | —        | Called on captive portal detection                       |
+| `onVpn`              | `NetworkHandler`      | —        | Called when VPN/proxy is likely                          |
+| `onChange`           | `NetworkHandler`      | —        | Called on every network event                            |
+| `messages`           | `NetworkMessages`     | built-in | Custom message strings                                   |
+| `reachability`       | `ReachabilityConfig`  | —        | Active probe config                                      |
+| `vpn`                | `VpnDetectionConfig`  | —        | VPN heuristic config                                     |
+
+### `ReachabilityConfig`
+
+| Option       | Type     | Default                                  | Description                          |
+|--------------|----------|------------------------------------------|--------------------------------------|
+| `enabled`    | `boolean`| `false`                                  | Enable captive-portal probe          |
+| `url`        | `string` | `https://www.gstatic.com/generate_204`   | Probe endpoint (own endpoint recommended) |
+| `timeoutMs`  | `number` | `5000`                                   | Probe timeout                        |
+| `intervalMs` | `number` | `0`                                      | Poll interval while online; `0` = one-shot |
+
+### `VpnDetectionConfig`
+
+| Option              | Type                                        | Default | Description                                  |
+|---------------------|---------------------------------------------|---------|----------------------------------------------|
+| `enabled`           | `boolean`                                   | `false` | Enable VPN heuristic                         |
+| `expectedTimezone`  | `string`                                    | —       | e.g. `"Asia/Tehran"` — mismatch raises signal|
+| `suspiciousRttMs`   | `number`                                    | `400`   | RTT threshold raising a signal               |
+| `useWebRtc`         | `boolean`                                   | `false` | Opt-in WebRTC host candidate probe           |
+| `resolver`          | `() => Promise<VpnLikelihood \| undefined>` | —       | Custom authoritative resolver                |
 
 ---
 
 ## Browser Support
 
-| Browser       | Support |
-|---------------|---------|
-| Chrome 66+    | ✅      |
-| Firefox 60+   | ✅      |
-| Safari 12.1+  | ✅      |
-| Edge 79+      | ✅      |
-| Node.js / SSR | ✅ (safe — all browser APIs are guarded) |
+| Browser       | Support                                                  |
+|---------------|----------------------------------------------------------|
+| Chrome 66+    | ✅                                                       |
+| Firefox 60+   | ✅                                                       |
+| Safari 12.1+  | ✅                                                       |
+| Edge 79+      | ✅                                                       |
+| Node.js / SSR | ✅ (safe — all browser APIs are guarded)                 |
 
 The library uses `window.addEventListener("online" / "offline")` and `navigator.onLine`, which have broad browser support. The core module is SSR-safe: every `window` and `navigator` access is guarded, so you can safely import and instantiate the monitor in a server environment — it simply becomes a no-op until `.start()` is called in the browser.
+
+> The Network Information API (`navigator.connection`) is currently available in
+> Chrome and Edge. Safari and Firefox always return `"unknown"` for `quality`,
+> `effectiveType`, `downlink`, and `rtt` — the monitor degrades gracefully.
 
 ---
 
@@ -742,10 +808,15 @@ All types are exported from the main entry point:
 ```ts
 import type {
   NetworkStatus,
+  ConnectionQuality,
+  ConnectionInfo,
   NetworkMessages,
   NetworkEventPayload,
   NetworkHandler,
   NetworkMonitorOptions,
+  ReachabilityConfig,
+  VpnDetectionConfig,
+  VpnLikelihood,
   NetworkProviderProps,
   UseNetworkStatusReturn,
   UseNetworkMonitorReturn,
@@ -757,3 +828,7 @@ import type {
 ```
 
 ---
+
+## License
+
+MIT — [MJavadSF](https://github.com/MJavadSF)

@@ -134,33 +134,32 @@ const DEFAULT_REACHABILITY_URL = "https://www.gstatic.com/generate_204";
 
 /**
  * Performs an active reachability check. Resolves `true` if the endpoint is
- * reachable, `false` otherwise (timeout, network error, or non-success when
- * using GET). Never throws.
+ * reachable, `false` otherwise (timeout, network error, or captive-portal
+ * redirect). Never throws.
  *
- * Uses `no-cors` so a `generate_204`-style endpoint works cross-origin; under
- * `no-cors` the response is opaque, so reaching the network at all (no thrown
- * error before the timeout) is treated as success.
+ * Uses `no-cors` with `redirect: "manual"` so captive portals are detectable:
+ * a real internet connection yields an opaque response (`res.type === "opaque"`),
+ * while a captive portal redirect yields `"opaqueredirect"`, which is treated
+ * as unreachable.
  */
 export async function probeReachability(config?: ReachabilityConfig): Promise<boolean> {
   if (typeof fetch === "undefined") return true; // can't probe; assume reachable
   const url = config?.url ?? DEFAULT_REACHABILITY_URL;
   const timeoutMs = config?.timeoutMs ?? 5000;
-  const method = config?.method ?? "HEAD";
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    await fetch(url, {
-      method,
+    const res = await fetch(url, {
+      method: "GET",
       mode: "no-cors",
       cache: "no-store",
       signal: controller.signal,
-      // Avoid sending credentials to third-party probe endpoints.
       credentials: "omit",
       redirect: "manual",
     });
-    return true;
+    return res.type === "opaque";
   } catch {
     return false;
   } finally {
@@ -237,9 +236,9 @@ export async function detectVpn(config?: VpnDetectionConfig): Promise<VpnLikelih
  */
 async function webRtcSuggestsVpn(): Promise<boolean> {
   const RTC =
-    typeof RTCPeerConnection !== "undefined"
-      ? RTCPeerConnection
-      : undefined;
+      typeof RTCPeerConnection !== "undefined"
+          ? RTCPeerConnection
+          : undefined;
   if (!RTC) return false;
 
   return new Promise<boolean>((resolve) => {

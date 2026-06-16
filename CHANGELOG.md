@@ -2,6 +2,20 @@
 
 All notable changes to **network-guard-engine** are documented here.
 
+## [1.1.1] - 2026-06-16
+
+### Fixed
+
+- **Captive-portal detection always returned `true`** — `probeReachability` used
+  `mode: "no-cors"` without inspecting the response type, so a captive-portal
+  redirect (which yields an opaque redirect response) was indistinguishable from
+  a real internet connection (opaque response). The fetch now uses
+  `redirect: "manual"` and checks `res.type === "opaque"`: a genuine connection
+  returns `"opaque"`, a portal redirect returns `"opaqueredirect"` which is
+  treated as unreachable. The `method` option is removed from `ReachabilityConfig`
+  (the probe now always uses `GET`, which is required for redirect detection under
+  `no-cors`).
+
 ## [1.1.0] - 2026-06-15
 
 A feature + resilience release. Backward compatible — existing v1.0 code keeps
